@@ -1,0 +1,37 @@
+# CS2 飾品清單範例：一行一個 Steam market_hash_name（需與 Steam 市集名稱完全一致，含磨損括號）
+# 以 # 開頭的行會被忽略
+# --- 武器箱 ---
+Chroma 2 Case
+Fracture Case
+Revolution Case
+Recoil Case
+Dreams & Nightmares Case
+Kilowatt Case
+Gallery Case
+Snakebite Case
+Prisma 2 Case
+Clutch Case
+# --- 步槍 / 狙擊 ---
+AK-47 | Redline (Field-Tested)
+AK-47 | Redline (Minimal Wear)
+AK-47 | Asiimov (Field-Tested)
+AK-47 | Bloodsport (Field-Tested)
+AK-47 | Vulcan (Field-Tested)
+AK-47 | Slate (Field-Tested)
+AWP | Asiimov (Field-Tested)
+AWP | Neo-Noir (Field-Tested)
+AWP | Hyper Beast (Field-Tested)
+AWP | Atheris (Field-Tested)
+AWP | Chromatic Aberration (Field-Tested)
+M4A4 | Neo-Noir (Field-Tested)
+M4A4 | Asiimov (Field-Tested)
+M4A4 | Buzz Kill (Field-Tested)
+M4A1-S | Printstream (Field-Tested)
+M4A1-S | Cyrex (Field-Tested)
+M4A1-S | Hyper Beast (Field-Tested)
+# --- 手槍 ---
+USP-S | Kill Confirmed (Field-Tested)
+USP-S | Neo-Noir (Field-Tested)
+USP-S | Blood Tiger (Factory New)
+Glock-18 | Water Elemental (Field-Tested)
+Desert Eagle | Printstream (Field-Tested)

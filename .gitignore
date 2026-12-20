@@ -1,0 +1,9 @@
+# 含 Buff Cookie，絕對不要上傳
+config.json
+output/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+data/
