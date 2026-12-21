@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 
 import cs_arb_core as core
+import cs_presets
 
 RAW = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/{loc}/{f}.json"
 LOCALES = ("zh-TW", "zh-CN")                   # 依序嘗試；zh-CN 會轉成繁體
@@ -361,6 +362,47 @@ def resolve_inputs(names, log=print, db=None):
                 log(f"[名稱] 「{raw}」不在資料集中，直接以英文名稱查詢")
                 add(raw)
     return out
+
+
+# ---------- 預設分類資料（cs_presets） ----------
+PRESETS_FILES = (("en", "skins"), ("en", "skins_not_grouped"), ("en", "crates"), ("zh-CN", "skins"))
+
+
+def presets_path():
+    return os.path.join(data_dir(), "presets.json")
+
+
+def load_presets():
+    """data\\presets.json（可更新）優先，其次內建（exe 內 / 專案根目錄的 presets.json）。"""
+    return cs_presets.find_presets(data_dir(), core.resource_path)
+
+
+def presets_stale():
+    try:
+        return (time.time() - os.path.getmtime(presets_path())) > CACHE_DAYS * 86400
+    except OSError:
+        return True
+
+
+def refresh_presets(log=print):
+    """下載 ByMykel 資料並重建 data\\presets.json。失敗時保留舊檔。回傳 True=已更新。"""
+    try:
+        d = {}
+        for loc, f in PRESETS_FILES:
+            log(f"[分類] 下載 {loc}/{f}.json …")
+            d[(loc, f)] = json.loads(http_bytes(RAW.format(loc=loc, f=f), timeout=240).decode("utf-8"))
+        cc = _DB._converter()
+        p = cs_presets.build_presets(d[("en", "skins")], d[("en", "skins_not_grouped")], d[("en", "crates")],
+                                     d[("zh-CN", "skins")], _DB.to_trad if cc else None)
+        if len(p.get("colls", [])) < 20 or not p.get("cases"):
+            log("[分類] 資料量異常，放棄更新")
+            return False
+        cs_presets.write_presets(p, presets_path())
+        log(f"[分類] 完成：{len(p['cases'])} 種武器箱、{len(p['colls'])} 個收藏系列")
+        return True
+    except Exception as e:  # noqa
+        log(f"[分類] 更新失敗，沿用現有資料（{e}）")
+        return False
 
 
 # ---------- 圖片磁碟快取 ----------

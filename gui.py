@@ -3,6 +3,7 @@
 import ctypes
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -12,8 +13,11 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+import buff_login
 import cs_arb_core as core
 import cs_names
+import cs_presets
+import gui_presets
 
 # ---------- 色彩 ----------
 BG = "#15171c"
@@ -34,7 +38,7 @@ BAD_A, BAD_B = "#3d2025", "#442529"
 SEL = "#2f4a57"
 
 COLS = [  # (key, 標題, 寬度, 對齊)；前 7 欄為主要檢視，其餘為「詳細欄位」
-    ("name", "飾品", 240, "w"), ("best_disc", "最佳折數", 72, "e"), ("save_pct", "比直購省 %", 84, "e"),
+    ("name", "飾品", 240, "w"), ("best_disc", "最佳折數", 72, "e"), ("save_pct", "比直充省 %", 84, "e"),
     ("best", "最佳平台", 78, "center"), ("best_price", "最低買入 (NT$)", 108, "e"),
     ("steam_net", "Steam 實拿 (NT$)", 114, "e"), ("steam_volume", "24h 量", 58, "e"),
     ("en", "英文名稱", 250, "w"),
@@ -329,6 +333,8 @@ class App(tk.Tk):
         self.e_cookie.grid(row=0, column=0, sticky="ew")
         self.b_show = ttk.Button(cf, text="顯示", style="Small.TButton", command=self._toggle_cookie, width=5)
         self.b_show.grid(row=0, column=1, padx=(6, 0))
+        self.b_login = ttk.Button(cf, text="登入 Buff", style="Small.TButton", command=self._buff_login)
+        self.b_login.grid(row=0, column=2, padx=(6, 0))
         self.v_cookie.trace_add("write", lambda *a: self._sync_mode())
         ttk.Label(c, text="Cookie 等同登入憑證，請勿分享。",
                   style="Muted.Card.TLabel", wraplength=W - 80).grid(row=3, column=0, sticky="w", pady=(4, 0))
@@ -345,6 +351,11 @@ class App(tk.Tk):
         bf.grid(row=6, column=0, sticky="ew", pady=(6, 0))
         ttk.Button(bf, text="匯入 .txt", style="Small.TButton", command=self._import).pack(side="left")
         ttk.Button(bf, text="載入範例", style="Small.TButton", command=self._load_sample).pack(side="left", padx=6)
+        self.b_presets = ttk.Button(bf, text="匯入分類 ▾", style="Small.TButton")
+        self.m_presets = gui_presets.build_menu(self, self.b_presets)
+        self.b_presets.configure(command=lambda: self.m_presets.tk_popup(
+            self.b_presets.winfo_rootx(), self.b_presets.winfo_rooty() + self.b_presets.winfo_height()))
+        self.b_presets.pack(side="left", padx=(0, 6))
         ttk.Button(bf, text="清除", style="Small.TButton",
                    command=lambda: self.t_names.delete("1.0", "end")).pack(side="left")
 
@@ -367,9 +378,11 @@ class App(tk.Tk):
 
         # --- 比較基準 ---
         c = self._card(left, "比較基準", 2)
-        ttk.Label(c, text="直購 Steam 餘額折扣 (%)", style="Card.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(c, text="比較基準（直充=100折）", style="Card.TLabel").grid(row=0, column=0, sticky="w")
         self._entry(c, "direct_discount", 7).grid(row=0, column=1, sticky="w", padx=(10, 6))
-        ttk.Label(c, text="85 = 85折", style="Muted.Card.TLabel").grid(row=0, column=2, sticky="w")
+        ttk.Label(c, text="折", style="Muted.Card.TLabel").grid(row=0, column=2, sticky="w")
+        ttk.Label(c, text="填 100 = 直接儲值原價；若你能用折扣買到餘額，填那個折數", style="Muted.Card.TLabel",
+                  wraplength=int(300 * self.scale)).grid(row=99, column=0, columnspan=3, sticky="w", pady=(8, 0))
         c.columnconfigure(2, weight=1)
         ttk.Label(c, text="匯率 (USD→TWD)", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=(8, 0))
         self._entry(c, "fx_rate", 8).grid(row=1, column=1, sticky="w", padx=(10, 6), pady=(8, 0))
@@ -463,7 +476,7 @@ class App(tk.Tk):
         sm = ttk.Frame(right)
         sm.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         self.tiles = {}
-        for i, (k, t) in enumerate((("n", "顯示件數"), ("good", "比直購划算"), ("best", "最佳折數"), ("time", "耗時"))):
+        for i, (k, t) in enumerate((("n", "顯示件數"), ("good", "比直充划算"), ("best", "最佳折數"), ("time", "耗時"))):
             sm.columnconfigure(i, weight=2 if k in ("best", "n") else 1, uniform="t" if k not in ("best", "n") else "")
             f = tk.Frame(sm, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
             f.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 8, 0))
@@ -480,7 +493,7 @@ class App(tk.Tk):
         fi = ttk.Frame(fb, style="Card.TFrame")
         fi.pack(fill="x", padx=12, pady=7)
         self.v_good = tk.BooleanVar(value=False)
-        ttk.Checkbutton(fi, text="只顯示比直購划算", variable=self.v_good, style="Card.TCheckbutton",
+        ttk.Checkbutton(fi, text="只顯示比直充划算", variable=self.v_good, style="Card.TCheckbutton",
                         command=self._apply_filter).pack(side="left")
         ttk.Label(fi, text="搜尋", style="Card.TLabel").pack(side="left", padx=(18, 6))
         self.v_search = tk.StringVar()
@@ -492,6 +505,8 @@ class App(tk.Tk):
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._apply_filter())
         ttk.Button(fi, text="清除篩選", style="Small.TButton", command=self._clear_filter).pack(side="right")
+        ttk.Button(fi, text="划算項目全加入清單", style="Small.TButton",
+                   command=self._add_good_to_list).pack(side="right", padx=(0, 8))
 
         # 結果表
         box = tk.Frame(right, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
@@ -520,10 +535,15 @@ class App(tk.Tk):
         vs.grid(row=0, column=1, sticky="ns")
         hs.grid(row=1, column=0, sticky="ew")
         hs.grid_remove()
-        self.empty = tk.Label(box, text="尚無結果\n在左側輸入飾品清單後按「開始比價」\n綠色列 = 比直購划算　紅色列 = 不如直購　雙擊列開啟 Steam 頁面",
+        self.empty = tk.Label(box, text="尚無結果\n在左側輸入飾品清單後按「開始比價」\n綠色列 = 比直充划算　紅色列 = 不如直充　雙擊列開啟 Steam 頁面",
                               bg=ROW_A, fg=MUTED, font=self.f_body, justify="center")
         self.empty.place(relx=0.5, rely=0.5, anchor="center")
         self.tree.bind("<Double-1>", self._open_steam)
+        self.row_menu = tk.Menu(self.tree, tearoff=0)
+        self.row_menu.add_command(label="加入清單", command=self._add_selected_to_list)
+        self.row_menu.add_command(label="開啟 Steam 頁面", command=lambda: self._open_steam(None))
+        self.row_menu.add_command(label="複製英文名稱", command=self._copy_selected_name)
+        self.tree.bind("<Button-3>", self._row_menu)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         ph = Image.new("RGBA", (self.th, self.th), (48, 53, 63, 255))
         self.thumb_ph = ImageTk.PhotoImage(ph)
@@ -579,8 +599,12 @@ class App(tk.Tk):
         self.det_rows = tk.Frame(tx, bg=PANEL)
         self.det_rows.pack(anchor="w", fill="x")
         self.det_r = 0
+        self.b_addlist = ttk.Button(tx, text="＋ 加入清單", style="Small.TButton", command=self._add_selected_to_list,
+                                    state="disabled")
+        self.b_addlist.pack(anchor="w", pady=(8, 0))
 
     def _show_detail(self, r):
+        self.b_addlist.config(state="normal")
         self.lbl_zh.config(text=core.display_name(r))
         self.lbl_en.config(text=r["name"])
         for w in self.det_rows.winfo_children():
@@ -607,7 +631,7 @@ class App(tk.Tk):
         line("Buff", money(r["buff_price"]), f"折數 {d:.2f}" if d is not None else "無報價",
              f"https://buff.market/market/goods/{r['buff_id']}" if r.get("buff_id") else None)
         if r["best_disc"] is not None:
-            tk.Label(self.det_rows, text=f"最佳：{r['best']}　{r['best_disc']:.2f} 折　比直購省 {r['save_pct']:.1f}%",
+            tk.Label(self.det_rows, text=f"最佳：{r['best']}　{r['best_disc']:.2f} 折　比直充省 {r['save_pct']:.1f}%",
                      bg=PANEL, fg=GOOD if r["verdict"] == "good" else BAD, font=self.f_body).grid(
                 row=self.det_r, column=0, columnspan=4, sticky="w", pady=(8, 0))
         h = r["name"]
@@ -695,6 +719,38 @@ class App(tk.Tk):
         self.e_cookie.config(show="•" if shown else "")
         self.b_show.config(text="顯示" if shown else "隱藏")
 
+    def _buff_login(self):
+        if getattr(self, "_login_busy", False):
+            return
+        self._login_busy = True
+        self.b_login.config(state="disabled", text="登入中…")
+
+        def go():
+            res = buff_login.login_via_subprocess()
+            self.after(0, lambda: self._buff_login_done(res))
+        threading.Thread(target=go, daemon=True).start()
+
+    def _buff_login_done(self, res):
+        self._login_busy = False
+        self.b_login.config(state="normal", text="登入 Buff")
+        if not res.get("ok"):
+            msg = res.get("error") or "沒有取得 cookie（尚未登入就關閉視窗）"
+            messagebox.showinfo("登入 Buff", msg)
+            return
+        if not res.get("verified"):
+            if not messagebox.askyesno("登入 Buff", "無法確認已登入 Buff，仍要使用取得的 cookie 嗎？", default="no"):
+                return
+        self.v_cookie.set(res["cookie"])
+        self.v_mode.set("buff")
+        try:
+            cfg = self._read_cfg_silent()
+            if cfg:
+                core.save_config(cfg)
+        except Exception:
+            pass
+        self.log(f"已取得 cookie（{res.get('count', 0)} 個）")
+        messagebox.showinfo("登入 Buff", f"已取得 cookie（{res.get('count', 0)} 個），已切換到 Buff 登入模式。")
+
     def _sync_mode(self):
         has = bool(self.v_cookie.get().strip())
         self.r_buff.config(state="normal" if has else "disabled")
@@ -766,7 +822,7 @@ class App(tk.Tk):
         cfg = dict(self.cfg)
         cfg["cookie"] = self.v_cookie.get().strip()
         cfg["mode"] = self.v_mode.get()
-        spec = [("direct_discount", "直購折扣", float), ("min_price", "最低價", float), ("max_price", "最高價", float),
+        spec = [("direct_discount", "比較基準", float), ("min_price", "最低價", float), ("max_price", "最高價", float),
                 ("fx_rate", "匯率", float), ("card_fee", "刷卡手續費", float),
                 ("steam_fee_pct", "Steam 手續費", float), ("cs2_fee_pct", "CS2 手續費", float), ("min_listings", "最少在售數", int), ("buff_pages", "Buff 頁數", int),
                 ("max_items", "最多查幾件", int), ("steam_interval", "Steam 請求間隔", float)]
@@ -782,7 +838,7 @@ class App(tk.Tk):
             self._err("請輸入有效數字：" + "、".join(b[1] for b in bad), [b[0] for b in bad])
             return None
         if cfg["direct_discount"] <= 0:
-            self._err("直購折扣必須大於 0（85 代表 85 折）", ["direct_discount"])
+            self._err("比較基準必須大於 0（100 代表直充原價）", ["direct_discount"])
             return None
         if cfg["min_price"] < 0 or cfg["max_price"] < 0:
             self._err("價格不能為負數", ["min_price", "max_price"])
@@ -964,7 +1020,7 @@ class App(tk.Tk):
         good = [r for r in rows if r.get("verdict") == "good"]
         scored = [r for r in rows if r.get("best_disc") is not None]
         self.tiles["good"][0].config(text=str(len(good)), fg=GOOD if good else FG)
-        self.tiles["good"][1].config(text=f"優於直購 {self.cfg['direct_discount']:g} 折")
+        self.tiles["good"][1].config(text=f"優於直充 {self.cfg['direct_discount']:g} 折")
         if scored:
             b = min(scored, key=lambda r: r["best_disc"])
             col = GOOD if b.get("verdict") == "good" else BAD
@@ -1146,9 +1202,71 @@ class App(tk.Tk):
                     self.q.put(("names", f"中文名稱：沿用快取 {len(db.items):,} 筆（更新失敗）"))
                 else:
                     self.q.put(("names", "中文名稱：無法取得，使用英文名稱"))
+            if cs_names.presets_stale() or not cs_names.load_presets():
+                cs_names.refresh_presets(lambda m: self.q.put(("log", m)))
         except Exception as e:  # noqa
             self.q.put(("names", "中文名稱：失敗，使用英文名稱"))
             self.q.put(("log", f"[名稱] 錯誤：{e!r}"))
+
+    # ---------- 清單：從結果加入 / 匯入分類 ----------
+    def toast(self, text, ms=4000):
+        """狀態列顯示一則短訊息，幾秒後自動清除（只在它還在顯示時才清）。"""
+        self.lbl_status.config(text=text)
+        self._toast_text = text
+        self.after(ms, lambda: self.lbl_status.config(text="就緒")
+                   if getattr(self, "_toast_text", None) == text and self.lbl_status.cget("text") == text else None)
+
+    def add_names_to_list(self, names, prefix=None):
+        """把 market_hash_name 清單去重後接到清單文字框尾端。回傳新增件數。"""
+        cur = self.t_names.get("1.0", "end")
+        new_text, added = cp_append(cur, names)
+        if added:
+            self.t_names.delete("1.0", "end")
+            self.t_names.insert("1.0", new_text.rstrip("\n"))
+            self.t_names.see("end")
+            self.v_mode.set("list")
+        skipped = len(names) - added
+        if prefix:
+            self.toast(f"{prefix}：新增 {added} 件" + (f"，{skipped} 件已在清單中" if skipped else ""))
+        return added
+
+    def _selected_row(self):
+        sel = self.tree.selection()
+        return self.row_by_iid.get(sel[0]) if sel else None
+
+    def _add_selected_to_list(self):
+        r = self._selected_row()
+        if not r:
+            return
+        added = self.add_names_to_list([r["name"]])
+        self.toast("已加入清單：" + core.display_name(r) if added else "已在清單中：" + core.display_name(r))
+
+    def _add_good_to_list(self):
+        rows = [r for r in self.view if r.get("verdict") == "good"]
+        if not rows:
+            self.toast("目前顯示的項目中沒有比直充划算的")
+            return
+        names = [r["name"] for r in rows]
+        added = self.add_names_to_list(names)
+        self.toast(f"已加入清單：{added} 件" + (f"（{len(names) - added} 件已在清單中）" if added < len(names) else "")
+                   if added else f"已在清單中：這 {len(names)} 件都已在清單")
+
+    def _copy_selected_name(self):
+        r = self._selected_row()
+        if r:
+            self.clipboard_clear()
+            self.clipboard_append(r["name"])
+            self.toast("已複製：" + r["name"])
+
+    def _row_menu(self, e):
+        iid = self.tree.identify_row(e.y)
+        if not iid:
+            return
+        self.tree.selection_set(iid)
+        try:
+            self.row_menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            self.row_menu.grab_release()
 
     def _open_steam(self, _e):
         sel = self.tree.selection()
@@ -1188,7 +1306,13 @@ class App(tk.Tk):
             return None
 
 
+def cp_append(text, names):
+    return cs_presets.append_to_text(text, names)
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == buff_login.FLAG:   # 登入視窗子行程（不啟動 tkinter）
+        sys.exit(buff_login.run_login_window(sys.argv[2]))
     enable_dpi()
     App().mainloop()
 

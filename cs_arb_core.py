@@ -6,7 +6,7 @@
   Buff / CS.MONEY 為美元，以即時匯率換算並加計海外刷卡手續費。
 - 買入價：CS.MONEY（公開頁面）、Buff（匿名前 100 筆，或使用者自己的 Cookie）
 - Steam：market/priceoverview（精確到每個磨損），失敗時才退回 market/actions Search（只有 USD，換算後估算）
-- 折數 = 買入價(TWD) ÷ Steam 實拿(TWD) × 100（越低越好），再與「直購 Steam 餘額折扣」比較
+- 折數 = 買入價(TWD) ÷ Steam 實拿(TWD) × 100（越低越好），再與「比較基準（直充 Steam 餘額 = 100 折）」比較
 """
 import csv
 import datetime
@@ -34,7 +34,8 @@ CM_COUNT_CAP = 60            # CS.MONEY 單頁最多顯示 60 件
 DEFAULT_CONFIG = {
     "cookie": "",
     "mode": "list",              # list=清單模式, buff=Buff 登入模式
-    "direct_discount": 85.0,     # 直購 Steam 餘額折扣（85 = 85 折）
+    "direct_discount": 100.0,    # 比較基準折數（直充 Steam 餘額 = 100 折；若能用折扣買到餘額就填該折數）
+    "config_version": 2,         # 2 = 比較基準預設 100（舊預設 85 只遷移一次）
     "currency": "TWD",           # 設定檔幣別標記（舊版為 USD、無此欄）
     "min_price": 15.0,           # 買入價下限 TWD
     "max_price": 15000.0,        # 買入價上限 TWD
@@ -114,6 +115,14 @@ def load_config():
                 cfg["min_price"] = DEFAULT_CONFIG["min_price"]
                 cfg["max_price"] = DEFAULT_CONFIG["max_price"]
             cfg["currency"] = "TWD"
+        if int(data.get("config_version") or 1) < 2:
+            # 一次性遷移：舊預設 85（直購折扣）-> 新預設 100（直充原價）；其他值保留
+            try:
+                if float(data.get("direct_discount", 85.0)) == 85.0:
+                    cfg["direct_discount"] = 100.0
+            except (TypeError, ValueError):
+                cfg["direct_discount"] = 100.0
+        cfg["config_version"] = DEFAULT_CONFIG["config_version"]
         if cfg.get("card_fee") == 1.5:      # 舊預設 1.5 -> 新預設 3（信用卡海外手續費）
             cfg["card_fee"] = 3.0
     except (OSError, ValueError):
@@ -460,9 +469,15 @@ def query_csmoney(name):
     if not m:
         return None, 0
     inv = json.loads(m.group(1))["inventory"]["items"]
+    # Bot listings with priceCoefficient != 1 (e.g. 0.84) are ~16% cheaper but are not
+    # shown/buyable in the normal buy view; only count coefficient-1 listings.
+    def _k1(i):
+        k = i.get("pricing", {}).get("priceCoefficient")
+        return k is None or abs(k - 1) < 1e-6
     prices = [i["pricing"]["computed"] for i in inv
               if (i.get("asset", {}).get("names", {}).get("full")) == name
-              and i.get("pricing", {}).get("computed")]
+              and i.get("pricing", {}).get("computed")
+              and _k1(i)]
     if not prices:
         return None, 0
     return min(prices), len(prices)
@@ -546,7 +561,7 @@ def buff_login_scan(cookie, cfg, log, cancel):
 
 # ---------- 計算 ----------
 def finalize(r, direct):
-    """依 Steam 實拿計算各平台折數、最佳平台、比直購省 %。direct = 直購折扣（85 = 85 折）。"""
+    """依 Steam 實拿計算各平台折數、最佳平台、比直充省 %。direct = 比較基準折數（直充 = 100）。"""
     net = r.get("steam_net")
     for key in ("buff", "cm"):
         p = r.get(f"{key}_price")
@@ -676,7 +691,7 @@ def run_scan(cfg, names, log=print, progress=None, cancel=None):
 
 
 # ---------- 輸出 ----------
-HEAD = ["飾品", "英文名稱", "最佳折數", "比直購省 %", "最佳平台", "最低買入 (NT$)", "Steam 實拿 (NT$)", "Steam 24h 量",
+HEAD = ["飾品", "英文名稱", "最佳折數", "比直充省 %", "最佳平台", "最低買入 (NT$)", "Steam 實拿 (NT$)", "Steam 24h 量",
         "CS.MONEY (NT$)", "CS.MONEY 在售", "CS.MONEY 折數", "Buff (NT$)", "Buff 在售", "Buff 折數",
         "Steam 買家價 (NT$)", "Steam 來源", "CS.MONEY (USD)", "Buff (USD)"]
 
@@ -761,12 +776,12 @@ tr.good{{background:#c8f7c5}}tr.bad{{background:#eee;color:#777}}.note{{color:#4
 ・價格單位皆為新台幣（NT$）。Steam 價格直接取自 Steam 台幣市集；Buff / CS.MONEY 為美元，已換算成台幣。<br>
 ・{fx_line}<b>費用假設：</b>{fee_line}。買入價 = USD × 匯率 × 儲值成本倍率。原始美元價見最後兩欄。<br>
 ・Steam 實拿 = 賣家在 Steam 市集賣出、扣除手續費（Steam {steam_pct:g}% + CS2 {cs2_pct:g}%，可在設定調整）後實際收到的餘額；Steam 買家價為目前最低掛單價。<br>
-・折數 = 買入價 ÷ Steam 實拿 × 100，越低越好。目前設定的直購 Steam 餘額折扣為 {direct:g} 折：
-最佳折數低於它以<b>綠底</b>標示（比直購划算），高於它以灰底標示（不如直購）。比直購省 % = (直購折扣 − 最佳折數) ÷ 直購折扣 × 100。<br>
+・折數 = 買入價 ÷ Steam 實拿 × 100，越低越好。目前設定的比較基準（直充 Steam 餘額 = 100 折）為 {direct:g} 折：
+最佳折數低於它以<b>綠底</b>標示（比直充划算），高於它以灰底標示（不如直充）。比直充省 % = (比較基準 − 最佳折數) ÷ 比較基準 × 100。<br>
 ・買入的飾品有交易保護／冷卻期，無法立刻上架出售。<br>
 ・Steam 餘額無法提領。<br>
 ・價格隨時變動，僅供參考，<b>不構成投資建議</b>。CS.MONEY 在售數最多顯示 {CM_COUNT_CAP}（{CM_COUNT_CAP}+）。</div>
-<div class="bar"><label><input type="checkbox" id="fg" onchange="applyF()"> 只顯示比直購划算</label>
+<div class="bar"><label><input type="checkbox" id="fg" onchange="applyF()"> 只顯示比直充划算</label>
 <input type="text" id="fq" placeholder="搜尋中文或英文名稱" oninput="applyF()">
 <label>最佳平台 <select id="fp" onchange="applyF()"><option value="">全部</option><option>CS.MONEY</option><option>Buff</option></select></label>
 <span id="fc"></span></div>
@@ -809,7 +824,7 @@ def main(argv=None):
     ap.add_argument("--list", help="清單檔 .txt（一行一個 market_hash_name）")
     ap.add_argument("--name", action="append", default=[], help="直接指定名稱，可重複")
     ap.add_argument("--buff-login", action="store_true", help="用 config.json 的 cookie 走 Buff 登入模式")
-    ap.add_argument("--discount", type=float, help="直購 Steam 餘額折扣（85=85折）")
+    ap.add_argument("--discount", type=float, help="比較基準折數（預設 100 = 直接儲值 Steam 餘額原價；若你能用折扣買到餘額，填那個折數，如 85）")
     ap.add_argument("--min-price", type=float, help="買入價下限（台幣）")
     ap.add_argument("--max-price", type=float, help="買入價上限（台幣）")
     ap.add_argument("--fx", type=float, help="手動指定 USD→TWD 匯率（不指定則自動抓取）")
